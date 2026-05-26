@@ -65,9 +65,11 @@ pub(super) fn generate_per_codec_for_asn_choice(
                                 format!("Index {} is not a valid Choice Index", idx).as_str()))
                     }
                 } else {
+                    // CHOICE extension: skip the open type value gracefully.
+                    let skipped = data.skip_open_type()?;
                     Err(asn1_codecs::PerCodecError::new(
-                            asn1_codecs::PerCodecErrorCause::EncodeNotSupported,
-                            "CHOICE Additions not supported yet."))
+                            asn1_codecs::PerCodecErrorCause::Generic,
+                            format!("CHOICE extension index {} not in compiled schema (skipped {} bytes)", idx, skipped).as_str()))
                 }
             }
 

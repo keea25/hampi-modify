@@ -418,4 +418,30 @@ impl PerCodecData {
         other.align();
         self.append_bits(&other.bits)
     }
+
+    /// Skip an APER/UPER open type value (length determinant + content bytes).
+    /// Used to skip unknown CHOICE extension variants without failing.
+    /// Returns the number of bytes skipped.
+    pub fn skip_open_type(&mut self) -> Result<usize, PerCodecError> {
+        // Align to byte boundary first (APER open types are byte-aligned)
+        self.decode_align()?;
+        // Read length determinant (unconstrained, first byte)
+        let first_byte = self.decode_bits_as_integer(8, false)? as usize;
+        let length = if first_byte < 128 {
+            first_byte
+        } else if first_byte < 192 {
+            let second_byte = self.decode_bits_as_integer(8, false)? as usize;
+            ((first_byte & 0x3F) << 8) | second_byte
+        } else {
+            // Fragmented length (16K+ chunks) — not expected in CHOICE extensions
+            return Err(PerCodecError::new(
+                PerCodecErrorCause::Generic,
+                "Fragmented open type length not supported in CHOICE extension skip",
+            ));
+        };
+        // Skip the content bytes
+        let bits_to_skip = length * 8;
+        self.advance_maybe_err(bits_to_skip, false)?;
+        Ok(length)
+    }
 }
