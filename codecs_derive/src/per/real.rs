@@ -11,7 +11,8 @@ pub(super) fn generate_per_codec_for_asn_real(
 ) -> proc_macro::TokenStream {
     let name = &ast.ident;
 
-    let (codec_path, codec_encode_fn, codec_decode_fn, ty_encode_path, ty_decode_path) = if aligned {
+    let (codec_path, codec_encode_fn, codec_decode_fn, ty_encode_path, ty_decode_path) = if aligned
+    {
         (
             quote!(asn1_codecs::aper::AperCodec),
             quote!(aper_encode),
