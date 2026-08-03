@@ -107,6 +107,17 @@ impl ResolvedConstructedType {
                 };
                 addition_comp_tokens.extend(comp_token);
             }
+
+            // Preserve additions introduced by a newer schema.  The derive codec recognizes this
+            // catch-all and stores the normally-small extension index plus the complete open-type
+            // payload, allowing the surrounding SEQUENCE decoder to continue safely.
+            addition_comp_tokens.extend(quote! {
+                UnknownExtension {
+                    index: i128,
+                    value: asn1_codecs::UnknownValue,
+                    decode_error: Option<String>,
+                },
+            });
         }
 
         // Attributes Tokens (Let's not Get rid of them as yet, they will be required if we decide

@@ -11,14 +11,14 @@ pub(super) fn encode_unconstrained_whole_number_common(
     let bytes_needed = if value < 0 {
         let leading_ones = value.leading_ones();
 
-        if leading_ones % 8 == 0 {
+        if leading_ones & 0x7 == 0 {
             16 - leading_ones / 8 + 1
         } else {
             16 - leading_ones / 8
         }
     } else {
         let leading_zeroes = value.leading_zeros();
-        if leading_zeroes % 8 == 0 {
+        if leading_zeroes & 0x7 == 0 {
             16 - leading_zeroes / 8 + 1
         } else {
             16 - leading_zeroes / 8
@@ -224,14 +224,14 @@ mod tests {
     fn encode_small_constrained_integer_aligned_range_0() {
         let mut data = PerCodecData::new_aper();
         encode_constrained_whole_number_common(&mut data, 1000, 1000, 1000, true).unwrap();
-        assert_eq!(data.into_bytes(), []);
+        assert_eq!(data.into_bytes(), Vec::<u8>::new());
     }
 
     #[test]
     fn encode_small_constrained_integer_unaligned_range_0() {
         let mut data = PerCodecData::new_aper();
         encode_constrained_whole_number_common(&mut data, 1000, 1000, 1000, false).unwrap();
-        assert_eq!(data.into_bytes(), []);
+        assert_eq!(data.into_bytes(), Vec::<u8>::new());
     }
 
     #[test]

@@ -129,6 +129,16 @@ impl ResolvedSetType {
             };
             variant_tokens.extend(variant_token);
         }
+        // Object-set based OPEN types are routinely extended between 3GPP releases.  Retain an
+        // unrecognized key and its opaque value so the next entry in a protocol IE list remains
+        // decodable instead of aborting the entire PDU.
+        variant_tokens.extend(quote! {
+            UnknownOpenType {
+                key: i128,
+                value: asn1_codecs::UnknownValue,
+                decode_error: Option<String>,
+            },
+        });
         Ok(variant_tokens)
     }
 }

@@ -71,26 +71,46 @@ impl PerCodecData {
 
     /// Align to 8 bit boundry during decode.
     pub fn decode_align(&mut self) -> Result<(), PerCodecError> {
-        if self.decode_offset % 8 == 0 {
+        if self.decode_offset > self.bits.len() {
+            return Err(PerCodecError::new(
+                PerCodecErrorCause::BufferTooShort,
+                "perCodec:DecodeError:Alignment offset is past the end of the bitstream",
+            ));
+        }
+        if self.decode_offset & 0x7 == 0 {
             return Ok(());
         }
 
-        let remaining = 8 - (self.decode_offset & 0x7_usize);
-        log::trace!("Aligning Codec Buffer with {} bits", remaining);
+        let padding = 8 - (self.decode_offset & 0x7_usize);
+        let available = self.bits.len().saturating_sub(self.decode_offset);
+        if available < padding {
+            return Err(PerCodecError::new(
+                PerCodecErrorCause::BufferTooShort,
+                format!(
+                    "PerCodec:DecodeError:Requested {} padding bits at offset {}, Remaining bits {}",
+                    padding, self.decode_offset, available
+                ),
+            ));
+        }
+        let end = self.decode_offset.checked_add(padding).ok_or_else(|| {
+            PerCodecError::new(
+                PerCodecErrorCause::BufferTooShort,
+                "perCodec:DecodeError:Alignment offset overflow",
+            )
+        })?;
+        let padding_bits = &self.bits[self.decode_offset..end];
+        log::trace!("Aligning Codec Buffer with {} bits", padding);
 
-        if !self.bits[self.decode_offset..self.decode_offset + remaining]
-            .iter()
-            .all(|b| b == false)
-        {
+        if !padding_bits.iter().all(|b| b == false) {
             // Issue 117: Sometimes the sender doesn't send the bits correctly.
             // Accept it but log.
             log::warn!(
                 "{} Padding bits {} at Offset {} not all '0'",
-                remaining,
-                &self.bits[self.decode_offset..self.decode_offset + remaining],
+                padding,
+                padding_bits,
                 self.decode_offset
             );
-            self.decode_offset += remaining;
+            self.decode_offset = end;
             Ok(())
             /* Err(PerCodecError::new(
                 PerCodecErrorCause::InvalidAlignment,
@@ -101,13 +121,13 @@ impl PerCodecData {
                 .as_str(),
             )) */
         } else {
-            self.decode_offset += remaining;
+            self.decode_offset = end;
             Ok(())
         }
     }
 
     fn decode_bool(&mut self) -> Result<bool, PerCodecError> {
-        if self.bits.len() == self.decode_offset {
+        if self.decode_offset >= self.bits.len() {
             return Err(PerCodecError::new(
                 PerCodecErrorCause::BufferTooShort,
                 "perCodec:DecodeError:End of Bitstream reached while trying to decode bool.",
@@ -256,12 +276,12 @@ impl PerCodecData {
     /// -  If `true`, the offset is advanced to the end of the buffer, and Ok is returned.
     /// -  If `false`, the offset is left unchanged, and Err is returned.
     pub fn advance_maybe_err(&mut self, bits: usize, ignore: bool) -> Result<(), PerCodecError> {
-        let offset = self.decode_offset + bits;
-        if offset > self.bits.len() {
+        let offset = self.decode_offset.checked_add(bits);
+        if !matches!(offset, Some(offset) if offset <= self.bits.len()) {
             if ignore {
                 self.decode_offset = self.bits.len()
             } else {
-                let remaining = self.bits.len() - self.decode_offset;
+                let remaining = self.bits.len().saturating_sub(self.decode_offset);
                 return Err(PerCodecError::new(
                     PerCodecErrorCause::BufferTooShort,
                     format!(
@@ -271,8 +291,8 @@ impl PerCodecData {
                     .as_str(),
                 ));
             }
-        } else {
-            self.decode_offset = offset
+        } else if let Some(offset) = offset {
+            self.decode_offset = offset;
         }
         Ok(())
     }
@@ -294,37 +314,46 @@ impl PerCodecData {
     }
 
     fn get_bitvec(&mut self, length: usize) -> Result<BitVec<u8, Msb0>, PerCodecError> {
-        if length + self.decode_offset > self.bits.len() {
+        let end = self.decode_offset.checked_add(length);
+        if !matches!(end, Some(end) if end <= self.bits.len()) {
             return Err(PerCodecError::new(
                 PerCodecErrorCause::BufferTooShort,
                 format!(
                     "PerCodec:GetBitError:Requested Bit {}, Remaining bits {}",
                     length,
-                    self.bits.len() - self.decode_offset
+                    self.bits.len().saturating_sub(self.decode_offset)
                 )
                 .as_str(),
             ));
         }
-        let bv = BitVec::from_bitslice(&self.bits[self.decode_offset..self.decode_offset + length]);
+        let end = end.expect("range was checked above");
+        let bv = BitVec::from_bitslice(&self.bits[self.decode_offset..end]);
         self.advance_maybe_err(length, true)?;
 
         Ok(bv)
     }
 
     fn get_bytes(&mut self, length: usize) -> Result<Vec<u8>, PerCodecError> {
-        let length = length * 8;
-        if length + self.decode_offset > self.bits.len() {
+        let length = length.checked_mul(8).ok_or_else(|| {
+            PerCodecError::new(
+                PerCodecErrorCause::BufferTooShort,
+                "PerCodec:GetBitError:Requested byte length overflows bit length",
+            )
+        })?;
+        let end = self.decode_offset.checked_add(length);
+        if !matches!(end, Some(end) if end <= self.bits.len()) {
             return Err(PerCodecError::new(
                 PerCodecErrorCause::BufferTooShort,
                 format!(
                     "PerCodec:GetBitError:Requested Bits {}, Remaining bits {}",
                     length,
-                    self.bits.len() - self.decode_offset
+                    self.bits.len().saturating_sub(self.decode_offset)
                 )
                 .as_str(),
             ));
         }
-        let mut bv = self.bits[self.decode_offset..self.decode_offset + length].to_bitvec();
+        let end = end.expect("range was checked above");
+        let mut bv = self.bits[self.decode_offset..end].to_bitvec();
         bv.force_align();
         self.advance_maybe_err(length, true)?;
         Ok(BitVec::into_vec(bv))
@@ -408,7 +437,7 @@ impl PerCodecData {
     /// Get the length of the data in bytes
     /// This is useful when encoding an open type.
     pub fn length_in_bytes(&self) -> usize {
-        (self.bits.len() + 7) / 8
+        self.bits.len().div_ceil(8)
     }
 
     /// Append one encoding to another preserving byte alignment.
@@ -419,29 +448,182 @@ impl PerCodecData {
         self.append_bits(&other.bits)
     }
 
+    /// Read an APER/UPER open type value while preserving its encoded content bytes.
+    ///
+    /// An open type may use fragmented length determinants, so this method consumes every
+    /// fragment and concatenates only the content octets.  Keeping the bytes lets generated
+    /// decoders retain unknown schema additions without losing alignment for following fields.
+    pub fn read_open_type(&mut self) -> Result<Vec<u8>, PerCodecError> {
+        let mut value = Vec::new();
+        loop {
+            let length = common::decode::decode_length_determinent_common(
+                self,
+                None,
+                None,
+                false,
+                self.aligned,
+            )?;
+            value.try_reserve(length).map_err(|_| {
+                PerCodecError::new(
+                    PerCodecErrorCause::Generic,
+                    format!("unable to reserve {length} octets for an open type fragment"),
+                )
+            })?;
+            value.extend(self.get_bytes(length)?);
+            if length < 16_384 {
+                break;
+            }
+        }
+        Ok(value)
+    }
+
+    /// Encode content octets as an APER/UPER open type value.
+    pub fn write_open_type(&mut self, value: &[u8]) -> Result<(), PerCodecError> {
+        let mut offset = 0usize;
+        let mut remaining = value.len();
+
+        // X.691 11.9 fragments values in one-to-four 16K blocks. A final short (possibly
+        // zero-length) determinant terminates the fragmented series.
+        while remaining >= 16_384 {
+            let blocks = (remaining / 16_384).min(4);
+            if self.aligned {
+                self.align();
+            }
+            let determinant = 0xc0 | blocks as u8;
+            self.append_bits(determinant.view_bits::<Msb0>());
+            let chunk_length = blocks * 16_384;
+            self.append_bits(value[offset..offset + chunk_length].view_bits::<Msb0>());
+            offset += chunk_length;
+            remaining -= chunk_length;
+        }
+
+        common::encode::encode_length_determinent_common(
+            self,
+            None,
+            None,
+            false,
+            remaining,
+            self.aligned,
+        )?;
+        self.append_bits(value[offset..].view_bits::<Msb0>());
+        Ok(())
+    }
+
     /// Skip an APER/UPER open type value (length determinant + content bytes).
-    /// Used to skip unknown CHOICE extension variants without failing.
-    /// Returns the number of bytes skipped.
+    /// Returns the number of content bytes skipped.
     pub fn skip_open_type(&mut self) -> Result<usize, PerCodecError> {
-        // Align to byte boundary first (APER open types are byte-aligned)
-        self.decode_align()?;
-        // Read length determinant (unconstrained, first byte)
-        let first_byte = self.decode_bits_as_integer(8, false)? as usize;
-        let length = if first_byte < 128 {
-            first_byte
-        } else if first_byte < 192 {
-            let second_byte = self.decode_bits_as_integer(8, false)? as usize;
-            ((first_byte & 0x3F) << 8) | second_byte
-        } else {
-            // Fragmented length (16K+ chunks) — not expected in CHOICE extensions
+        let mut total = 0usize;
+        loop {
+            let length = common::decode::decode_length_determinent_common(
+                self,
+                None,
+                None,
+                false,
+                self.aligned,
+            )?;
+            let bits = length.checked_mul(8).ok_or_else(|| {
+                PerCodecError::new(
+                    PerCodecErrorCause::Generic,
+                    "open type fragment length overflow",
+                )
+            })?;
+            self.advance_maybe_err(bits, false)?;
+            total = total.checked_add(length).ok_or_else(|| {
+                PerCodecError::new(
+                    PerCodecErrorCause::Generic,
+                    "open type total length overflow",
+                )
+            })?;
+            if length < 16_384 {
+                return Ok(total);
+            }
+        }
+    }
+
+    /// Verify that an isolated open-type decoder consumed its value, allowing only the zero
+    /// padding needed to complete the final octet.
+    pub fn validate_open_type_consumed(&self) -> Result<(), PerCodecError> {
+        if self.decode_offset > self.bits.len() {
+            return Err(PerCodecError::new(
+                PerCodecErrorCause::BufferTooShort,
+                "open type decoder advanced past the end of its value",
+            ));
+        }
+        let remaining = &self.bits[self.decode_offset..];
+        if remaining.len() > 7 {
             return Err(PerCodecError::new(
                 PerCodecErrorCause::Generic,
-                "Fragmented open type length not supported in CHOICE extension skip",
+                format!(
+                    "open type decoder left {} trailing bits after a successful decode",
+                    remaining.len()
+                ),
             ));
-        };
-        // Skip the content bytes
-        let bits_to_skip = length * 8;
-        self.advance_maybe_err(bits_to_skip, false)?;
-        Ok(length)
+        }
+        if remaining.iter().any(|bit| *bit) {
+            return Err(PerCodecError::new(
+                PerCodecErrorCause::Generic,
+                "open type decoder left non-zero padding bits",
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod open_type_tests {
+    use super::*;
+
+    fn fixture(length: usize) -> Vec<u8> {
+        (0..length).map(|index| (index % 251) as u8).collect()
+    }
+
+    #[test]
+    fn aper_open_type_round_trips_fragmented_values() {
+        for length in [0, 1, 16_383, 16_384, 20_000, 65_536, 70_000] {
+            let value = fixture(length);
+            let mut data = PerCodecData::new_aper();
+            data.encode_bool(true);
+            data.write_open_type(&value).unwrap();
+
+            assert!(data.decode_bool().unwrap());
+            assert_eq!(data.read_open_type().unwrap(), value);
+        }
+    }
+
+    #[test]
+    fn uper_open_type_round_trips_fragmented_values() {
+        for length in [0, 1, 16_383, 16_384, 20_000, 65_536, 70_000] {
+            let value = fixture(length);
+            let mut data = PerCodecData::new_uper();
+            data.encode_bool(true);
+            data.write_open_type(&value).unwrap();
+
+            assert!(data.decode_bool().unwrap());
+            assert_eq!(data.read_open_type().unwrap(), value);
+        }
+    }
+
+    #[test]
+    fn aper_alignment_on_a_truncated_non_byte_aligned_buffer_returns_an_error() {
+        let mut data = PerCodecData::new_aper();
+        data.encode_bool(true);
+        assert!(data.decode_bool().unwrap());
+
+        let error = data.decode_align().unwrap_err();
+
+        assert!(matches!(error.cause, PerCodecErrorCause::BufferTooShort));
+        assert_eq!(data.decode_offset, 1);
+    }
+
+    #[test]
+    fn aper_open_type_after_a_truncated_prefix_returns_an_error() {
+        let mut data = PerCodecData::new_aper();
+        data.encode_bool(true);
+        assert!(data.decode_bool().unwrap());
+
+        let error = data.read_open_type().unwrap_err();
+
+        assert!(matches!(error.cause, PerCodecErrorCause::BufferTooShort));
+        assert_eq!(data.decode_offset, 1);
     }
 }

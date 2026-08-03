@@ -84,13 +84,12 @@ pub fn decode_sequence_extensions_skip_bits(
         let mut extension_no = 0;
         while present_extensions > extension_no {
             extension_no += 1;
-            let octets = decode_length_determinent_common(data, None, None, false, aligned)?;
+            let octets = data.skip_open_type()?;
             log::trace!(
                 "Extension #: {}, Open Type Encoded in '{}' Octets",
                 extension_no,
                 octets
             );
-            data.advance_maybe_err(octets * 8, false)?;
         }
         log::warn!("Skipped decoding {} Extensions.", present_extensions);
         Ok(())
@@ -99,6 +98,31 @@ pub fn decode_sequence_extensions_skip_bits(
             PerCodecErrorCause::Generic,
             "Extension Bit set, but extensions length zero!",
         ))
+    }
+}
+
+#[cfg(test)]
+mod sequence_extension_tests {
+    use super::*;
+    use crate::per::common::encode::encode_length_determinent_common;
+
+    fn fixture(length: usize) -> Vec<u8> {
+        (0..length).map(|index| (index % 251) as u8).collect()
+    }
+
+    #[test]
+    fn fragmented_unknown_sequence_extension_preserves_following_field() {
+        for length in [16_384, 65_536, 70_000] {
+            let mut data = PerCodecData::new_aper();
+            encode_length_determinent_common(&mut data, None, None, true, 1, true).unwrap();
+            data.encode_bool(true);
+            data.write_open_type(&fixture(length)).unwrap();
+            data.encode_bool(true);
+
+            decode_sequence_extensions_skip_bits(&mut data, true).unwrap();
+
+            assert!(data.decode_bool().unwrap(), "length {}", length);
+        }
     }
 }
 

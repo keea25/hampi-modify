@@ -271,7 +271,7 @@ mod tests {
         let result = encode_bool(&mut data, true);
         assert!(result.is_ok());
         assert_eq!(data.bits.len(), 1);
-        assert_eq!(data.bits[0], true);
+        assert!(data.bits[0]);
     }
 
     #[test]

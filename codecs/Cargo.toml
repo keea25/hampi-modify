@@ -19,3 +19,7 @@ bitvec = { version = "1.0" }
 syn = { version = "1.0" }
 proc-macro2 = { version = "1.0" }
 log = { version = "0.4", features = ["release_max_level_info"] }
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+serde_json = "1"

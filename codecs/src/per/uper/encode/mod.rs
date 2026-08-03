@@ -279,7 +279,7 @@ fn encode_ascii_ish_string_common(
     lb: Option<i128>,
     ub: Option<i128>,
     is_extensible: bool,
-    value: &String,
+    value: &str,
     extended: bool,
 ) -> Result<(), PerCodecError> {
     if extended {
@@ -323,7 +323,7 @@ mod tests {
         let result = encode_bool(&mut data, true);
         assert!(result.is_ok());
         assert_eq!(data.bits.len(), 1);
-        assert_eq!(data.bits[0], true);
+        assert!(data.bits[0]);
     }
 
     #[test]
@@ -460,8 +460,8 @@ mod tests {
     fn bitstring_uper_ascii_ish_string() {
         // Taken from the example in x.691
         let value = "John".to_string();
-        let mut codec_data = &mut PerCodecData::new_uper();
-        let result = encode_visible_string(&mut codec_data, None, None, false, &value, false);
+        let codec_data = &mut PerCodecData::new_uper();
+        let result = encode_visible_string(codec_data, None, None, false, &value, false);
         assert!(result.is_ok(), "{:#?}", result.err().unwrap());
     }
 }

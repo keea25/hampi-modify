@@ -23,18 +23,27 @@ pub(crate) fn encode_choice_idx_common(
     extended: bool,
     aligned: bool,
 ) -> Result<(), PerCodecError> {
-    if extended {
-        return Err(PerCodecError::new(
-            PerCodecErrorCause::EncodeNotSupported,
-            "Encode of extended choice not yet implemented",
-        ));
-    }
-
     if is_extensible {
         data.encode_bool(extended);
     }
 
-    encode_integer_common(data, Some(lb), Some(ub), false, idx, false, aligned)
+    if extended {
+        if idx < 0 {
+            return Err(PerCodecError::new(
+                PerCodecErrorCause::Generic,
+                "A CHOICE extension index cannot be negative",
+            ));
+        }
+        if idx < 64 {
+            data.encode_bool(false);
+            encode_constrained_whole_number_common(data, 0, 63, idx, false)
+        } else {
+            data.encode_bool(true);
+            encode_semi_constrained_whole_number_common(data, 0, idx, aligned)
+        }
+    } else {
+        encode_integer_common(data, Some(lb), Some(ub), false, idx, false, aligned)
+    }
 }
 
 // Common function to encode a sequence header.

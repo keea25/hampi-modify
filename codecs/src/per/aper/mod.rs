@@ -28,7 +28,7 @@ mod tests {
     // A test that would fail if it were not for the `force_align()` in PerCodecData::get_bytes().
     #[test]
     fn get_bytes_unaligned() {
-        let mut d = PerCodecData::from_slice_aper(&vec![0x0f, 0xf0]);
+        let mut d = PerCodecData::from_slice_aper(&[0x0f, 0xf0]);
         let _ = d.get_bitvec(4);
         let bytes = d.get_bytes(1).unwrap();
         assert_eq!(bytes, vec![0xff]);

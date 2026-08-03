@@ -52,6 +52,11 @@ pub enum UplinkUEAssociatedLPPaTransportprotocolIEsItemvalue {
     Routing_ID(Routing_ID),
     #[asn(key = 176)]
     Id_GUAMIType(GUAMIType),
+    UnknownOpenType {
+        key: i128,
+        value: Vec<u8>,
+        decode_error: Option<String>,
+    },
 }
 
 #[derive(Debug, AperCodec, UperCodec, Eq, PartialEq)]
@@ -62,6 +67,15 @@ pub struct UplinkUEAssociatedLPPaTransportprotocolIEsItem {
     pub criticality: Criticality,
     pub value: UplinkUEAssociatedLPPaTransportprotocolIEsItemvalue,
 }
+
+#[derive(Debug, AperCodec, UperCodec, Eq, PartialEq)]
+#[asn(
+    type = "SEQUENCE-OF",
+    sz_extensible = false,
+    sz_lb = "0",
+    sz_ub = "65535"
+)]
+pub struct ProtocolIEs(pub Vec<UplinkUEAssociatedLPPaTransportprotocolIEsItem>);
 
 #[derive(Debug, AperCodec, UperCodec, Eq, PartialEq)]
 #[asn(
@@ -127,5 +141,115 @@ mod tests {
             UplinkUEAssociatedLPPaTransportprotocolList::aper_decode(&mut test_value_encoded)
                 .unwrap();
         assert_eq!(original_test_value, test_value_decoded);
+    }
+
+    #[test]
+    fn unknown_open_type_is_preserved_and_following_ie_decodes() {
+        let original = ProtocolIEs(vec![
+            UplinkUEAssociatedLPPaTransportprotocolIEsItem {
+                id: ProtocolIE_ID(65_000),
+                criticality: Criticality(Criticality::IGNORE),
+                value: UplinkUEAssociatedLPPaTransportprotocolIEsItemvalue::UnknownOpenType {
+                    key: 65_000,
+                    value: vec![0xde, 0xad, 0xbe, 0xef],
+                    decode_error: None,
+                },
+            },
+            UplinkUEAssociatedLPPaTransportprotocolIEsItem {
+                id: ProtocolIE_ID(176),
+                criticality: Criticality(Criticality::REJECT),
+                value: UplinkUEAssociatedLPPaTransportprotocolIEsItemvalue::Id_GUAMIType(
+                    GUAMIType(GUAMIType::NATIVE),
+                ),
+            },
+        ]);
+        let mut encoded = PerCodecData::new_aper();
+        original.aper_encode(&mut encoded).unwrap();
+
+        let decoded = ProtocolIEs::aper_decode(&mut encoded).unwrap();
+
+        assert_eq!(decoded, original);
+    }
+
+    #[test]
+    fn malformed_known_open_type_falls_back_to_raw_and_following_ie_decodes() {
+        let original = ProtocolIEs(vec![
+            UplinkUEAssociatedLPPaTransportprotocolIEsItem {
+                // 176 is known, but its empty value cannot decode GUAMIType.
+                id: ProtocolIE_ID(176),
+                criticality: Criticality(Criticality::IGNORE),
+                value: UplinkUEAssociatedLPPaTransportprotocolIEsItemvalue::UnknownOpenType {
+                    key: 176,
+                    value: Vec::new(),
+                    decode_error: None,
+                },
+            },
+            UplinkUEAssociatedLPPaTransportprotocolIEsItem {
+                id: ProtocolIE_ID(176),
+                criticality: Criticality(Criticality::REJECT),
+                value: UplinkUEAssociatedLPPaTransportprotocolIEsItemvalue::Id_GUAMIType(
+                    GUAMIType(GUAMIType::MAPPED),
+                ),
+            },
+        ]);
+        let mut encoded = PerCodecData::new_aper();
+        original.aper_encode(&mut encoded).unwrap();
+
+        let decoded = ProtocolIEs::aper_decode(&mut encoded).unwrap();
+
+        match &decoded.0[0].value {
+            UplinkUEAssociatedLPPaTransportprotocolIEsItemvalue::UnknownOpenType {
+                key,
+                value,
+                decode_error,
+            } => {
+                assert_eq!(*key, 176);
+                assert!(value.is_empty());
+                assert!(decode_error.is_some());
+            }
+            other => panic!("expected raw fallback, got {:?}", other),
+        }
+        assert_eq!(decoded.0[1], original.0[1]);
+    }
+
+    #[test]
+    fn known_open_type_with_trailing_octet_falls_back_to_raw() {
+        let original = ProtocolIEs(vec![
+            UplinkUEAssociatedLPPaTransportprotocolIEsItem {
+                id: ProtocolIE_ID(176),
+                criticality: Criticality(Criticality::IGNORE),
+                value: UplinkUEAssociatedLPPaTransportprotocolIEsItemvalue::UnknownOpenType {
+                    key: 176,
+                    value: vec![0, 0xff],
+                    decode_error: None,
+                },
+            },
+            UplinkUEAssociatedLPPaTransportprotocolIEsItem {
+                id: ProtocolIE_ID(176),
+                criticality: Criticality(Criticality::REJECT),
+                value: UplinkUEAssociatedLPPaTransportprotocolIEsItemvalue::Id_GUAMIType(
+                    GUAMIType(GUAMIType::MAPPED),
+                ),
+            },
+        ]);
+        let mut encoded = PerCodecData::new_aper();
+        original.aper_encode(&mut encoded).unwrap();
+        let decoded = ProtocolIEs::aper_decode(&mut encoded).unwrap();
+
+        match &decoded.0[0].value {
+            UplinkUEAssociatedLPPaTransportprotocolIEsItemvalue::UnknownOpenType {
+                key,
+                value,
+                decode_error,
+            } => {
+                assert_eq!(*key, 176);
+                assert_eq!(value, &vec![0, 0xff]);
+                assert!(decode_error
+                    .as_deref()
+                    .is_some_and(|error| error.contains("trailing bits")));
+            }
+            other => panic!("expected trailing-data fallback, got {:?}", other),
+        }
+        assert_eq!(decoded.0[1], original.0[1]);
     }
 }

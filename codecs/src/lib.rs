@@ -2,6 +2,7 @@
 
 #![allow(dead_code)]
 mod per;
+mod unknown_value;
 
 #[doc(inline)]
 pub use per::PerCodecData;
@@ -11,6 +12,9 @@ pub use per::PerCodecError;
 
 #[doc(inline)]
 pub use per::PerCodecErrorCause;
+
+#[doc(inline)]
+pub use unknown_value::{OpenTypeValue, UnknownValue, UNKNOWN_VALUE_JSON_PREFIX_LIMIT};
 
 #[doc(inline)]
 pub use per::aper;
